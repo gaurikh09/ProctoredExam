@@ -425,8 +425,9 @@ async function pairPhone(exam, replace) {
         status.textContent = 'Phone check-in confirmed. You can start the exam.';
       } else {
         delete start.dataset.pairReady;
-        status.textContent = ['cancelled','expired','completed','submission_required'].includes(remoteState)
-          ? 'This pairing is no longer available. Get a new QR code.' : 'Waiting for the Android phone check-in.';
+        status.textContent = remoteState === 'camera_unavailable' ? 'Allow camera access in the ExamLink panel to continue.' :
+          ['cancelled','expired','completed','submitted','submission_required','blocked'].includes(remoteState)
+            ? 'This pairing is no longer available. Get a new QR code.' : 'Waiting for the Android phone check-in.';
       }
       updateStartAvailability();
     } catch {

@@ -4,6 +4,7 @@ const DEMO = {
 };
 const EVENTS = new Set(['tab_hidden', 'fullscreen_exit', 'camera_interrupted']);
 const TERMINAL = new Set(['submitted', 'blocked']);
+const REMOTE_SUBMITTED = new Set(['submitted', 'completed']);
 const SESSION_AGE = 12 * 60 * 60;
 const MAX_EXAM_MS = 180 * 60_000;
 const EXAMLINK_HOST = 'https://examlink-theta.vercel.app';
@@ -196,14 +197,19 @@ export function createApp({ store, assets, config = {} }) {
     return result;
   }
 
-  const externalState = async pair => (await externalSession(pair)).state;
+  const remoteReason = remote => remote.termination?.reason || remote.submissionReason || remote.reason || remote.submissionRequest?.reason || remote.attention;
+  const remotePhase = remote => remote.state === 'in_progress' && remote.attention === 'camera_unavailable' ? 'camera_unavailable' : remote.state;
+
+  function confirmedReceipt(remote, submissionId) {
+    return REMOTE_SUBMITTED.has(remote?.state) && (!remote.termination?.submissionId || remote.termination.submissionId === submissionId);
+  }
 
   async function completePair(pair, submissionId) {
     try {
       await examLink('/' + encodeURIComponent(pair.sessionId) + '/complete', 'POST',
         sessionHost(pair) === EXAMLINK_HOST ? { submissionId } : {}, { host: sessionHost(pair) });
     } catch (error) {
-      if (await externalState(pair).catch(() => '') !== 'completed') throw error;
+      if (!confirmedReceipt(await externalSession(pair).catch(() => null), submissionId)) throw error;
     }
   }
 
@@ -236,7 +242,7 @@ export function createApp({ store, assets, config = {} }) {
     let completed = 0;
     let failures = 0;
     for (const entry of requests) {
-      const sessionId = entry?.sessionId || entry?.session?.id || (typeof entry === 'string' ? entry : null);
+      const sessionId = entry?.sessionId || entry?.id || entry?.session?.id || (typeof entry === 'string' ? entry : null);
       if (typeof sessionId !== 'string') continue;
       try {
         const linked = await store.findLinkedAttempt(sessionId);
@@ -245,16 +251,16 @@ export function createApp({ store, assets, config = {} }) {
         const attempt = (await store.read(ownerId, newWorkspace)).attempts.find(item => item.id === attemptId);
         if (!attempt || attempt.examLink?.sessionId !== sessionId || attempt.status === 'blocked') continue;
         const remote = await externalSession(attempt.examLink);
-        if (!['submission_required','completed'].includes(remote.state)) continue;
+        if (remote.state !== 'submission_required' && !REMOTE_SUBMITTED.has(remote.state)) continue;
         await store.change(ownerId, newWorkspace, workspace => {
           const saved = workspace.attempts.find(item => item.id === attemptId);
           if (!saved || saved.examLink?.sessionId !== sessionId || saved.status === 'blocked') return;
           if (saved.status === 'in_progress' && remote.state === 'submission_required') {
-            const reason = remote.submissionReason || remote.reason || remote.submissionRequest?.reason;
+            const reason = remoteReason(remote);
             if (typeof reason === 'string') saved.submissionReason = reason.slice(0, 250);
             finish(saved, Math.min(Date.now(), saved.deadline));
           }
-          if (saved.status === 'submitted' && remote.state === 'completed') saved.examLink.completed = true;
+          if (saved.status === 'submitted' && confirmedReceipt(remote, saved.submissionId || saved.id)) saved.examLink.completed = true;
         });
         if (await acknowledge(ownerId, attemptId)) completed++;
       } catch {
@@ -468,10 +474,10 @@ export function createApp({ store, assets, config = {} }) {
       const pairing = await change((workspace, user, exam, attempt) => ({ attempt,
         pair: workspace.pairings?.find(item => item.examId === exam.id && item.studentId === user.id && item.leaseUntil <= Date.now()) }));
       if (withPairing && operation === 'pair' && method === 'GET') {
-        return { state: pairing.pair?.sessionId ? await externalState(pairing.pair) : 'not_paired' };
+        return { state: pairing.pair?.sessionId ? remotePhase(await externalSession(pairing.pair)) : 'not_paired' };
       }
       if (!withPairing && !pairing.attempt) {
-        if (!pairing.pair?.sessionId || await externalState(pairing.pair) !== 'in_progress') {
+        if (!pairing.pair?.sessionId || remotePhase(await externalSession(pairing.pair)) !== 'in_progress') {
           fail(409, 'Complete the ExamLink phone check-in before starting.');
         }
         verifiedPair = pairing.pair;
@@ -479,7 +485,9 @@ export function createApp({ store, assets, config = {} }) {
     }
 
     let verifiedSubmission;
-    if ((attemptRoute?.[2] === 'proctor' && method === 'GET') || (['block','submit'].includes(attemptRoute?.[2]) && method === 'POST')) {
+    const answerWrite = attemptRoute?.[2] === 'answers' && method === 'PUT';
+    if ((examLinkEnabled && answerWrite) || (attemptRoute?.[2] === 'proctor' && method === 'GET') ||
+        (['block','submit'].includes(attemptRoute?.[2]) && method === 'POST')) {
       const attempt = await store.change(examWorkspace, newWorkspace, workspace => {
         const user = signedIn(workspace);
         if (user?.role !== 'student') fail(403, 'Sign in as a student to continue.');
@@ -499,13 +507,13 @@ export function createApp({ store, assets, config = {} }) {
         const saved = await store.change(examWorkspace, newWorkspace, workspace => {
           const item = workspace.attempts.find(entry => entry.id === attempt.id && entry.studentId === signedIn(workspace)?.id);
           if (!item) fail(404, 'Attempt not found.');
-          if (!TERMINAL.has(item.status)) blockAttempt(item, now, remote.blockReason || remote.reason);
+          if (!TERMINAL.has(item.status)) blockAttempt(item, now, remote.blockReason || 'ExamLink blocked this attempt after the camera warning limit. Contact your exam administrator for review.');
           return item;
         });
         return { state: saved.status, attempt: publicAttempt(saved) };
       }
-      if (operation === 'proctor') {
-        const state = remote?.state || attempt.status;
+      if (operation === 'proctor' || (answerWrite && remote)) {
+        const state = remote ? remotePhase(remote) : attempt.status;
         const paused = state === 'camera_unavailable';
         if (remote && paused !== Boolean(attempt.cameraPaused)) {
           await store.change(examWorkspace, newWorkspace, workspace => {
@@ -513,7 +521,9 @@ export function createApp({ store, assets, config = {} }) {
             if (saved?.status === 'in_progress') saved.cameraPaused = paused;
           });
         }
-        return { state, ...(TERMINAL.has(attempt.status) ? { attempt: publicAttempt(attempt) } : {}) };
+        if (operation === 'proctor') return { state, ...(TERMINAL.has(attempt.status) ? { attempt: publicAttempt(attempt) } : {}) };
+        if (paused) fail(423, 'ExamLink has paused answers until camera access is restored.');
+        if (state !== 'in_progress') fail(409, 'ExamLink is no longer accepting answers for this attempt.');
       }
       if (operation === 'block') {
         if (attempt.status === 'blocked') return { state: 'blocked', attempt: publicAttempt(attempt) };
@@ -522,7 +532,7 @@ export function createApp({ store, assets, config = {} }) {
       if (body.required === true && !TERMINAL.has(attempt.status) && remote?.state !== 'submission_required') {
         fail(409, 'ExamLink has not requested submission.');
       }
-      if (remote?.state === 'submission_required') verifiedSubmission = remote.submissionReason || remote.reason || remote.submissionRequest?.reason;
+      if (remote?.state === 'submission_required') verifiedSubmission = remoteReason(remote);
     }
 
     const result = await store.change(examWorkspace, newWorkspace, async workspace => {
