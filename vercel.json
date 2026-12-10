@@ -1,0 +1,24 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "npm run build",
+  "outputDirectory": "public",
+  "rewrites": [
+    { "source": "/api/:route*", "destination": "/api/runtime?route=:route*" }
+  ],
+  "crons": [
+    { "path": "/api/internal/examlink-poll", "schedule": "0 2 * * *" }
+  ],
+  "functions": {
+    "api/runtime.js": { "maxDuration": 60 }
+  },
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Permissions-Policy", "value": "camera=(self \"https://examlink-theta.vercel.app\"), microphone=()" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" }
+      ]
+    }
+  ]
+}

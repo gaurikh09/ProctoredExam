@@ -1,0 +1,8 @@
+node_modules/
+data/
+*.zip
+dist/
+.env
+.vercel/
+.env.local
+.env.*.local
