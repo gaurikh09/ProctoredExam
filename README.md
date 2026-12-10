@@ -28,13 +28,14 @@ The server confirms the pairing before revealing the exam questions. Students ca
 
 ## Deploy to Vercel
 
-Provision a Postgres database and connect it to this Vercel project. Vercel Functions use a shared database so students can join codes issued by the administrator from another browser or device. The local server uses SQLite.
+Connect a dedicated Turso or Postgres database to this Vercel project. Vercel Functions use a shared database so students can join codes issued by the administrator from another browser or device. The local server uses SQLite.
 
 Set these Production environment variables:
 
 | Name | Purpose |
 | --- | --- |
 | `DATABASE_URL` | Postgres connection string. The runtime also accepts `POSTGRES_URL`. |
+| `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` | Use these for Turso instead of the Postgres connection string. |
 | `ADMIN_USERNAME` | Administrator username. Defaults to `admin`. |
 | `ADMIN_PASSWORD` | Strong administrator password of at least 12 characters. |
 | `EXAMLINK_API_KEY` | Server-only app key issued for `examlink-theta.vercel.app`. |

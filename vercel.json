@@ -1,10 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "buildCommand": "npm run build",
+  "buildCommand": "",
   "outputDirectory": "public",
   "rewrites": [
-    { "source": "/api/:route*", "destination": "/api/runtime?route=:route*" }
+    { "source": "/api/:route(.*)", "destination": "/api/runtime?route=:route" }
   ],
   "crons": [
     { "path": "/api/internal/examlink-poll", "schedule": "0 2 * * *" }

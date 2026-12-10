@@ -224,11 +224,12 @@ export function createApp({ store, assets, config = {} }) {
 
   function requireIntegrationSecret(request, secret) {
     if (!secret || !compare(request.headers.get('authorization') || '', 'Bearer ' + secret)) fail(401, 'Unauthorized.');
-    if (!examLinkEnabled || !store.findLinkedAttempt) fail(503, 'ExamLink is unavailable.');
   }
 
   async function syncSubmissionRequests(request) {
     requireIntegrationSecret(request, config.CRON_SECRET);
+    if (!examLinkEnabled) return { checked: 0, completed: 0, failures: 0 };
+    if (!store.findLinkedAttempt) fail(503, 'ExamLink is unavailable.');
     const payload = await examLink('', 'GET', undefined, { feed: true });
     const requests = Array.isArray(payload) ? payload : (payload.requests ?? payload.submissionRequests ?? payload.items);
     if (!Array.isArray(requests)) fail(502, 'ExamLink returned an invalid submission queue.');
@@ -265,6 +266,7 @@ export function createApp({ store, assets, config = {} }) {
 
   async function reportBrowserDetection(request) {
     requireIntegrationSecret(request, config.EXAMLINK_BROWSER_EVENT_SECRET);
+    if (!examLinkEnabled || !store.findLinkedAttempt) fail(503, 'ExamLink is unavailable.');
     const { attemptId, sessionId, eventId, hostname } = await readBody(request);
     if (![attemptId,sessionId,eventId].every(value => typeof value === 'string' && /^[\w-]{1,128}$/.test(value)) ||
         !['chatgpt.com','chat.openai.com'].includes(hostname)) fail(400, 'Send a verified browser detection.');

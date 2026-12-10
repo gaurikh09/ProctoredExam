@@ -1,9 +1,14 @@
 import postgres from 'postgres';
+import { createClient } from '@libsql/client/web';
 import { createApp } from '../app.mjs';
-import { makeStore } from '../store.mjs';
+import { FIND_ATTEMPT_SQL, makeStore } from '../store.mjs';
 
 let sql;
 let initialized;
+let libsql;
+let libsqlReady;
+const tursoConfigured = Boolean(process.env.TURSO_DATABASE_URL && process.env.TURSO_AUTH_TOKEN);
+const postgresConfigured = Boolean(process.env.DATABASE_URL || process.env.POSTGRES_URL);
 
 async function database() {
   const url = process.env.DATABASE_URL || process.env.POSTGRES_URL;
@@ -17,7 +22,7 @@ async function database() {
   return sql;
 }
 
-const store = makeStore({
+const postgresBackend = {
   async read(id) {
     const db = await database();
     const [row] = await db`SELECT version, data FROM workspaces WHERE id = ${id}`;
@@ -37,11 +42,37 @@ const store = makeStore({
       WHERE a.item->'examLink'->>'sessionId' = ${id} LIMIT 1`;
     return row;
   }
-});
+};
+
+async function executeTurso(query, args = []) {
+  libsql ||= createClient({ url: process.env.TURSO_DATABASE_URL, authToken: process.env.TURSO_AUTH_TOKEN });
+  libsqlReady ||= libsql.execute('CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, version INTEGER NOT NULL, data TEXT NOT NULL)')
+    .catch(error => { libsqlReady = null; throw error; });
+  await libsqlReady;
+  return libsql.execute({ sql: query, args });
+}
+
+const tursoBackend = {
+  async read(id) {
+    const result = await executeTurso('SELECT version, data FROM workspaces WHERE id = ?', [id]);
+    return result.rows[0];
+  },
+  async write(id, version, data) {
+    const changed = version === undefined
+      ? await executeTurso('INSERT OR IGNORE INTO workspaces (id, version, data) VALUES (?, 1, ?)', [id, data])
+      : await executeTurso('UPDATE workspaces SET version = version + 1, data = ? WHERE id = ? AND version = ?', [data, id, version]);
+    return changed.rowsAffected > 0;
+  },
+  async findLinkedAttempt(id) {
+    return (await executeTurso(FIND_ATTEMPT_SQL, [id])).rows[0];
+  }
+};
+
+const store = makeStore(tursoConfigured ? tursoBackend : postgresBackend);
 
 export default async function handler(incoming, outgoing) {
   try {
-    if (!process.env.ADMIN_PASSWORD || !(process.env.DATABASE_URL || process.env.POSTGRES_URL)) {
+    if (!process.env.ADMIN_PASSWORD || !(tursoConfigured || postgresConfigured)) {
       outgoing.status(503).json({ error: 'The exam administrator needs to finish server setup.' });
       return;
     }
