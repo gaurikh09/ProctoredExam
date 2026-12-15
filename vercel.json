@@ -16,7 +16,7 @@
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "Permissions-Policy", "value": "camera=(self \"https://examlink-theta.vercel.app\"), microphone=()" },
+        { "key": "Permissions-Policy", "value": "camera=(self \"https://examlink.bandhuai.tech\" \"https://examlink-theta.vercel.app\"), microphone=()" },
         { "key": "X-Content-Type-Options", "value": "nosniff" }
       ]
     }

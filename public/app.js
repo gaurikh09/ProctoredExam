@@ -318,6 +318,7 @@ function examBuilder(exam) {
     '<label class="field">Duration in minutes<input name="duration" type="number" min="1" max="180" required value="'+esc(exam?.duration ?? 30)+'"></label></div>'+
     '<label class="field">Instructions<textarea name="description" maxlength="1000" placeholder="What should students know before starting?">'+esc(exam?.description)+'</textarea></label>'+
     '<label class="check-field"><input name="cameraRequired" type="checkbox" '+(exam?.cameraRequired?'checked':'')+'>Require a camera check and preview during the exam</label>'+
+    '<label class="field">Additional AI hostnames for managed browsers<textarea name="aiBrowserDomains" maxlength="12750" placeholder="assistant.example.edu">'+esc((exam?.aiBrowserDomains || []).join('\n'))+'</textarea><small>Optional. Enter one hostname per line. ExamLink also checks its built-in AI hostnames.</small></label>'+
     '<div class="question-builder" id="question-builder">'+exams.map(questionEditor).join('')+'</div><div>'+button('Add question','add-question',{icon:'plus'})+'</div>'+
     formActions(exam?'Save changes':'Save draft')+'</form>',true);
 }
@@ -829,7 +830,8 @@ async function handleForm(form) {
   }));
   const payload = {
     title:values.title.trim(), subject:values.subject.trim(), duration:Number(values.duration),
-    description:values.description.trim(), cameraRequired:values.cameraRequired==='on', questions
+    description:values.description.trim(), cameraRequired:values.cameraRequired==='on',
+    aiBrowserDomains:values.aiBrowserDomains.split(/[\s,]+/).filter(Boolean), questions
   };
   await api(id?'/exams/'+encodeURIComponent(id):'/exams',id?'PUT':'POST',payload);
   await refresh();

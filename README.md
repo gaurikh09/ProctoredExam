@@ -38,7 +38,7 @@ Set these Production environment variables:
 | `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` | Use these for Turso instead of the Postgres connection string. |
 | `ADMIN_USERNAME` | Administrator username. Defaults to `admin`. |
 | `ADMIN_PASSWORD` | Strong administrator password of at least 12 characters. |
-| `EXAMLINK_API_KEY` | Server-only app key issued for `examlink-theta.vercel.app`. |
+| `EXAMLINK_API_KEY` | Server-only app key for `examlink.bandhuai.tech`. |
 | `EXAMLINK_ORIGIN` | Exact allowlisted HTTPS production origin of this exam site. |
 | `CRON_SECRET` | Secret used by the scheduled submission poll. |
 | `EXAMLINK_BROWSER_EVENT_SECRET` | Optional credential issued to your trusted campus-managed browser backend. |
@@ -47,4 +47,4 @@ Import this repository on Vercel as an Other framework project. The deployment c
 
 The default Vercel job runs `GET /api/internal/examlink-poll` daily. For prompt offline follow-up, configure a supported scheduler to call that endpoint more frequently with `Authorization: Bearer <CRON_SECRET>`, or increase the Vercel schedule on a plan that supports it. The candidate page also checks session status during the exam. Confirmed submission requests save and close the attempt, and the backend sends its stable submission receipt to ExamLink.
 
-For verified desktop browser detections, the campus backend may submit `{attemptId, sessionId, eventId, hostname}` to `POST /api/internal/examlink-browser-detections` using `Authorization: Bearer <EXAMLINK_BROWSER_EVENT_SECRET>`. The backend forwards only linked active attempts with a supported ChatGPT hostname. No campus browser integration is provisioned by this project.
+For verified top-level visits, the managed browser backend may submit `{attemptId, sessionId, eventId, hostname}` to `POST /api/internal/examlink-browser-detections` using `Authorization: Bearer <EXAMLINK_BROWSER_EVENT_SECRET>`. ExamLink classifies the hostname against its built-in AI list and the optional exact hostnames configured on the exam. This endpoint requires a separate managed browser integration to provide verified events.

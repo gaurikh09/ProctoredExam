@@ -7,7 +7,9 @@ const TERMINAL = new Set(['submitted', 'blocked']);
 const REMOTE_SUBMITTED = new Set(['submitted', 'completed']);
 const SESSION_AGE = 12 * 60 * 60;
 const MAX_EXAM_MS = 180 * 60_000;
-const EXAMLINK_HOST = 'https://examlink-theta.vercel.app';
+const EXAMLINK_HOST = 'https://examlink.bandhuai.tech';
+const LEGACY_EXAMLINK_HOST = 'https://examlink-theta.vercel.app';
+const PILOT_EXAMLINK_HOST = 'https://examlink-pilot.bandhu-ai-4349.chatgpt.site';
 const encoder = new TextEncoder();
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 const uid = () => crypto.randomUUID();
@@ -82,15 +84,23 @@ function publicAttempt(attempt) {
 }
 
 function publicExam(exam, { admin = false, withQuestions = false, attempt = null } = {}) {
-  const { questions, code, featured, ...visible } = exam;
+  const { questions, code, featured, aiBrowserDomains, ...visible } = exam;
   return {
     ...visible, questionCount: questions.length,
-    ...(admin ? { code, questions } : { attempt: publicAttempt(attempt) }),
+    ...(admin ? { code, questions, aiBrowserDomains: aiBrowserDomains || [] } : { attempt: publicAttempt(attempt) }),
     ...(!admin && withQuestions ? { questions: questions.map(({ text, options }) => ({ text, options })) } : {})
   };
 }
 
-function parseExam(body) {
+function browserHostname(value) {
+  const hostname = typeof value === 'string' ? value.trim().toLowerCase().replace(/\.$/, '') : '';
+  if (hostname.length > 253 || !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(hostname)) {
+    fail(400, 'Use an exact public hostname without a URL, path, or wildcard.');
+  }
+  return hostname;
+}
+
+function parseExam(body, existingDomains = []) {
   const title = String(body.title || '').trim();
   const subject = String(body.subject || '').trim();
   const description = String(body.description || '').trim();
@@ -112,7 +122,10 @@ function parseExam(body) {
     }
     return { text, options, correct: question.correct };
   });
-  return { title, subject, description, duration, cameraRequired: body.cameraRequired === true, questions };
+  const domains = body.aiBrowserDomains === undefined ? existingDomains : body.aiBrowserDomains;
+  if (!Array.isArray(domains) || domains.length > 50) fail(400, 'Add up to 50 extra AI hostnames.');
+  const aiBrowserDomains = [...new Set(domains.map(browserHostname))].sort();
+  return { title, subject, description, duration, cameraRequired: body.cameraRequired === true, aiBrowserDomains, questions };
 }
 
 function isAvailable(workspace, exam, studentId) {
@@ -147,7 +160,7 @@ async function readBody(request) {
 
 export function createApp({ store, assets, config = {} }) {
   const production = Boolean(config.ADMIN_PASSWORD);
-  const provider = config.EXAMLINK_PROVIDER === 'pilot' ? 'https://examlink-pilot.bandhu-ai-4349.chatgpt.site' : EXAMLINK_HOST;
+  const provider = config.EXAMLINK_PROVIDER === 'pilot' ? PILOT_EXAMLINK_HOST : EXAMLINK_HOST;
   const keyAvailable = typeof config.EXAMLINK_API_KEY === 'string' && config.EXAMLINK_API_KEY.trim();
   const examLinkEnabled = Boolean(keyAvailable && config.EXAMLINK_ORIGIN);
   if (production && config.ADMIN_PASSWORD.length < 12) throw Error('ADMIN_PASSWORD must be at least 12 characters.');
@@ -187,7 +200,7 @@ export function createApp({ store, assets, config = {} }) {
 
   function sessionHost(pair) {
     const host = new URL(pair.embedUrl).origin;
-    if (![EXAMLINK_HOST, 'https://examlink-pilot.bandhu-ai-4349.chatgpt.site'].includes(host)) fail(502, 'ExamLink returned an invalid pairing origin.');
+    if (![EXAMLINK_HOST, LEGACY_EXAMLINK_HOST, PILOT_EXAMLINK_HOST].includes(host)) fail(502, 'ExamLink returned an invalid pairing origin.');
     return host;
   }
 
@@ -207,7 +220,7 @@ export function createApp({ store, assets, config = {} }) {
   async function completePair(pair, submissionId) {
     try {
       await examLink('/' + encodeURIComponent(pair.sessionId) + '/complete', 'POST',
-        sessionHost(pair) === EXAMLINK_HOST ? { submissionId } : {}, { host: sessionHost(pair) });
+        sessionHost(pair) !== PILOT_EXAMLINK_HOST ? { submissionId } : {}, { host: sessionHost(pair) });
     } catch (error) {
       if (!confirmedReceipt(await externalSession(pair).catch(() => null), submissionId)) throw error;
     }
@@ -274,15 +287,15 @@ export function createApp({ store, assets, config = {} }) {
     requireIntegrationSecret(request, config.EXAMLINK_BROWSER_EVENT_SECRET);
     if (!examLinkEnabled || !store.findLinkedAttempt) fail(503, 'ExamLink is unavailable.');
     const { attemptId, sessionId, eventId, hostname } = await readBody(request);
-    if (![attemptId,sessionId,eventId].every(value => typeof value === 'string' && /^[\w-]{1,128}$/.test(value)) ||
-        !['chatgpt.com','chat.openai.com'].includes(hostname)) fail(400, 'Send a verified browser detection.');
+    if (![attemptId,sessionId,eventId].every(value => typeof value === 'string' && /^[\w-]{1,120}$/.test(value))) fail(400, 'Send a verified browser detection.');
+    const domain = browserHostname(hostname);
     const linked = await store.findLinkedAttempt(sessionId);
     if (!linked || linked.attemptId !== attemptId) fail(404, 'Exam attempt not found.');
     const attempt = (await store.read(linked.ownerId, newWorkspace)).attempts.find(item => item.id === attemptId);
-    if (attempt?.status !== 'in_progress' || Date.now() >= attempt.deadline || sessionHost(attempt.examLink) !== EXAMLINK_HOST) {
+    if (attempt?.status !== 'in_progress' || Date.now() >= attempt.deadline || sessionHost(attempt.examLink) === PILOT_EXAMLINK_HOST) {
       fail(409, 'Exam attempt is not active.');
     }
-    await examLink('/' + encodeURIComponent(sessionId) + '/browser-detections', 'POST', {eventId,hostname}, {host: EXAMLINK_HOST});
+    await examLink('/' + encodeURIComponent(sessionId) + '/browser-detections', 'POST', {eventId,hostname:domain}, {host:sessionHost(attempt.examLink)});
     return { ok: true };
   }
 
@@ -313,7 +326,8 @@ export function createApp({ store, assets, config = {} }) {
       const data = await examLink('', 'POST', {
         attemptId, examId: exam.id, examLabel: exam.title, origin: requestOrigin,
         candidate: { id: candidateId, name: user.name, seat }, policy: 'android_required',
-        cameraWarningLimit: exam.cameraRequired ? 3 : null
+        cameraWarningLimit: exam.cameraRequired ? 3 : null,
+        ...(provider !== PILOT_EXAMLINK_HOST && exam.aiBrowserDomains?.length ? { aiBrowserDomains: exam.aiBrowserDomains } : {})
       });
       let embed;
       try { embed = new URL(data.embedUrl); } catch { fail(502, 'ExamLink returned an invalid pairing URL.'); }
@@ -601,7 +615,7 @@ export function createApp({ store, assets, config = {} }) {
         if (!operation && method === 'PUT') {
           if (!admin) fail(403, 'Administrator access required.');
           if (exam.status !== 'draft') fail(409, 'Only draft exams can be edited.');
-          Object.assign(exam, parseExam(body));
+          Object.assign(exam, parseExam(body, exam.aiBrowserDomains));
           return { exam: publicExam(exam, { admin: true }) };
         }
         if (operation === 'status' && method === 'POST') {
@@ -701,7 +715,7 @@ export function createApp({ store, assets, config = {} }) {
     const headers = new Headers({
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'same-origin',
-      'permissions-policy': 'camera=(self "' + EXAMLINK_HOST + '"), microphone=()',
+      'permissions-policy': 'camera=(self "' + EXAMLINK_HOST + '" "' + LEGACY_EXAMLINK_HOST + '"), microphone=()',
       'cache-control': 'no-store'
     });
     if (!path.startsWith('/api/')) {
